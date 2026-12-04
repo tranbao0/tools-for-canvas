@@ -314,20 +314,41 @@ export function findGradeWidgets(doc: Document): GradeCards[] {
   return found;
 }
 
-/** Whether the widget is a dark one: the package paints its own dark theme on the card. */
-export function isDarkWidget(widget: HTMLElement): boolean {
-  const view = widget.ownerDocument.defaultView;
+const COLOR_NUMBER = /\d+(?:\.\d+)?/g;
+const darkWidgetCache = new WeakMap<HTMLElement, { key: string; dark: boolean }>();
+
+function darkThemeKey(widget: HTMLElement): string {
+  const doc = widget.ownerDocument;
+  const prefersDark = doc.defaultView?.matchMedia?.('(prefers-color-scheme: dark)').matches ? 1 : 0;
+  let key = `${doc.styleSheets.length}:${prefersDark}`;
   for (let node: Element | null = widget; node !== null; node = node.parentElement) {
-    // A transparent layer shows the one below it.
-    const color = /\d+(?:\.\d+)?/g;
-    const [r, g, b, alpha] = (view?.getComputedStyle(node).backgroundColor.match(color) ?? []).map(
-      Number,
-    );
-    if (r !== undefined && g !== undefined && b !== undefined && alpha !== 0) {
-      return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+    key += '|';
+    for (const attr of node.attributes) {
+      if (!attr.name.startsWith('data-wr-')) key += `${attr.name}=${attr.value};`;
     }
   }
-  return false;
+  return key;
+}
+
+/** Whether the widget is a dark one: the package paints its own dark theme on the card. */
+export function isDarkWidget(widget: HTMLElement): boolean {
+  const key = darkThemeKey(widget);
+  const cached = darkWidgetCache.get(widget);
+  if (cached !== undefined && cached.key === key) return cached.dark;
+  const view = widget.ownerDocument.defaultView;
+  let dark = false;
+  for (let node: Element | null = widget; node !== null; node = node.parentElement) {
+    // A transparent layer shows the one below it.
+    const [r, g, b, alpha] = (
+      view?.getComputedStyle(node).backgroundColor.match(COLOR_NUMBER) ?? []
+    ).map(Number);
+    if (r !== undefined && g !== undefined && b !== undefined && alpha !== 0) {
+      dark = 0.299 * r + 0.587 * g + 0.114 * b < 128;
+      break;
+    }
+  }
+  darkWidgetCache.set(widget, { key, dark });
+  return dark;
 }
 
 export interface PagedWidget {

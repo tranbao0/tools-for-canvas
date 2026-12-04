@@ -48,9 +48,21 @@ afterEach(() => {
 
 describe('wirePageSync', () => {
   it.each([
-    ['the change marker', () => changeMarkerItem.setValue(5)],
-    ['the settings', () => settingsItem.setValue({ ...DEFAULT_SETTINGS, showRings: false })],
-    ['the seen notes', () => seenNotesItem.setValue({ firstDone: true })],
+    [
+      'the change marker',
+      () => changeMarkerItem.setValue(5),
+      { type: 'weekrow:changed', scope: 'data' },
+    ],
+    [
+      'the settings',
+      () => settingsItem.setValue({ ...DEFAULT_SETTINGS, showRings: false }),
+      { type: 'weekrow:changed' },
+    ],
+    [
+      'the seen notes',
+      () => seenNotesItem.setValue({ firstDone: true }),
+      { type: 'weekrow:changed', scope: 'data' },
+    ],
     [
       'the tools settings',
       () =>
@@ -61,15 +73,16 @@ describe('wirePageSync', () => {
           dashboardFixes: { ...DEFAULT_TOOLS_SETTINGS.dashboardFixes, steadyPager: false },
           assignmentView: true,
         }),
+      { type: 'weekrow:changed' },
     ],
   ])(
     'tells the open tabs of the saved Canvas, and only them, after %s changes',
-    async (_n, change) => {
+    async (_n, change, expectedMessage) => {
       await change();
       await settle();
 
       expect(sendMessage.mock.calls.map(([id]) => id).sort()).toEqual([1, 2]);
-      expect(sendMessage).toHaveBeenCalledWith(1, { type: 'weekrow:changed' });
+      expect(sendMessage).toHaveBeenCalledWith(1, expectedMessage);
     },
   );
 
@@ -79,7 +92,19 @@ describe('wirePageSync', () => {
     await changeMarkerItem.setValue(3);
     await settleAll();
 
-    expect(sendMessage.mock.calls.filter(([id]) => id === 1)).toHaveLength(1);
+    expect(sendMessage.mock.calls.filter(([id]) => id === 1)).toEqual([
+      [1, { type: 'weekrow:changed', scope: 'data' }],
+    ]);
+  });
+
+  it('sends a full change message when data and settings change in the same round', async () => {
+    await changeMarkerItem.setValue(1);
+    await settingsItem.setValue({ ...DEFAULT_SETTINGS, showRings: false });
+    await settleAll();
+
+    expect(sendMessage.mock.calls.filter(([id]) => id === 1)).toEqual([
+      [1, { type: 'weekrow:changed' }],
+    ]);
   });
 
   it('sends one message to a tab for one change of the tools settings', async () => {

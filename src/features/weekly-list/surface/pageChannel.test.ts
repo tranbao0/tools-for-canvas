@@ -305,6 +305,18 @@ describe('what the background pushes', () => {
     });
   });
 
+  it('notifies change listeners without reading page context on data-only changes', async () => {
+    const { channel, push, sent } = setup();
+    const onChange = vi.fn();
+    channel.watchChanges(onChange);
+
+    push({ type: 'weekrow:changed', scope: 'data' });
+    await settle();
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
   it('ignores every other message', async () => {
     const { channel, push, sent } = setup();
     const onChange = vi.fn();

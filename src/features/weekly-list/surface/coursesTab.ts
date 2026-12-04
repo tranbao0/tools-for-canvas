@@ -15,7 +15,11 @@ import { createScrollKeeper } from './scrollKeeper';
 export function hideOnCoursesTab(doc: Document, container: HTMLElement): () => void {
   const keeper = createScrollKeeper(container);
   let hidden = false;
+  let tabsRoot: Element | null = null;
   const check = (): void => {
+    if (tabsRoot === null || !tabsRoot.isConnected) {
+      tabsRoot = doc.querySelector('[data-testid="dashboard-tabs"]');
+    }
     const courses = findSelectedDashboardTab(doc) === COURSES_TAB_ID;
     if (courses === hidden) return;
     hidden = courses;
@@ -27,7 +31,11 @@ export function hideOnCoursesTab(doc: Document, container: HTMLElement): () => v
   keeper.track();
   // A change of the selected tab is one attribute, and a page that loads on the Courses tab draws
   // the tabs late, so the observer also sees nodes arrive.
-  const observer = new MutationObserver(check);
+  const observer = new MutationObserver((records) => {
+    if (tabsRoot?.isConnected && !records.some((record) => tabsRoot!.contains(record.target)))
+      return;
+    check();
+  });
   observer.observe(doc.documentElement, {
     childList: true,
     subtree: true,

@@ -80,7 +80,15 @@ export function detectPageTheme(doc: Document = document): PageTheme {
  */
 export function watchPageTheme(doc: Document, onChange: (theme: PageTheme) => void): () => void {
   let last = detectPageTheme(doc);
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((records) => {
+    if (
+      !records.some(
+        (record) =>
+          !record.attributeName?.startsWith('data-weekrow-') &&
+          !record.attributeName?.startsWith('aria-'),
+      )
+    )
+      return;
     const next = detectPageTheme(doc);
     if (next === last) return;
     last = next;

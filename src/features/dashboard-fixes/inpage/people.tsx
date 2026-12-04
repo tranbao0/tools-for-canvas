@@ -115,6 +115,10 @@ interface View {
   query: string;
   /** The place of the list while a search shows, for the way back. */
   saved: { key: string; top: number } | null;
+  // Keys for skipping unchanged Preact renders and font reads on unrelated DOM churn.
+  paintedKey: string;
+  fontKey: string;
+  fontBlock: Element | null;
 }
 
 /** What the scroll area shows now. */
@@ -158,6 +162,7 @@ function searchPeople(people: readonly PersonRow[], query: string): PersonRow[] 
 export function peopleFix(): Fix {
   const views = new Map<HTMLElement, View>();
   let store: PeopleStore | null = null;
+  let storeRev = 0;
   let current: FixContext | null = null;
   let painting = false;
 
@@ -386,9 +391,11 @@ export function peopleFix(): Fix {
       if (!key.startsWith('search|')) view.saved = null;
     }
     view.scrollKey = key;
+    view.paintedKey = `${storeRev}|${peopleKey(view.filter)}|${current.origin}`;
   }
 
   function paintAll(): void {
+    storeRev += 1;
     if (painting) return;
     painting = true;
     queueMicrotask(() => {
@@ -427,10 +434,15 @@ export function peopleFix(): Fix {
   }
 
   /** The shadow host inherits the Canvas font. */
-  function matchBodyType(view: View): void {
-    const win = view.host.ownerDocument.defaultView;
-    if (!win) return;
-    const font = win.getComputedStyle(view.widget.filterBlock).fontFamily;
+  function matchBodyType(view: View, dark: boolean): void {
+    const doc = view.host.ownerDocument;
+    const win = doc.defaultView;
+    const block = view.widget.filterBlock;
+    const key = `${doc.styleSheets.length}|${dark ? 1 : 0}|${block.className}|${block.getAttribute('style') ?? ''}|${doc.body?.className ?? ''}|${doc.documentElement.className}`;
+    if (!win || (view.fontBlock === block && view.fontKey === key)) return;
+    view.fontBlock = block;
+    view.fontKey = key;
+    const font = win.getComputedStyle(block).fontFamily;
     if (view.host.style.fontFamily !== font) view.host.style.fontFamily = font;
   }
 
@@ -451,6 +463,9 @@ export function peopleFix(): Fix {
       scrollKey: '',
       query: '',
       saved: null,
+      paintedKey: '',
+      fontKey: '',
+      fontBlock: null,
     };
     views.set(widget.widget, made);
     return made;
@@ -488,12 +503,12 @@ export function peopleFix(): Fix {
         widget.bar.toggleAttribute('data-wr-pbar', true);
         widget.filterBlock.toggleAttribute('data-wr-pfb', true);
         if (view.host.parentElement !== widget.bar) widget.bar.append(view.host);
-        matchBodyType(view);
         // The host takes the theme of the widget, which its shadow root cannot see.
         const dark = isDarkWidget(widget.widget);
+        matchBodyType(view, dark);
         widget.widget.toggleAttribute('data-wr-pdark', dark);
         view.host.toggleAttribute('data-wr-pdark', dark);
-        paint(view);
+        if (view.paintedKey !== `${storeRev}|${peopleKey(filter)}|${context.origin}`) paint(view);
       }
       // A widget that React removed has no list any more.
       for (const [element, view] of views) {
@@ -510,6 +525,7 @@ export function peopleFix(): Fix {
     remove() {
       store?.dispose();
       store = null;
+      storeRev = 0;
       const doc = current?.doc;
       current = null;
       views.clear();

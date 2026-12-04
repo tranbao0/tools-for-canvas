@@ -130,18 +130,29 @@ export function wireDataTriggers(owner: DataOwner): () => void {
       void owner.resumeDeletes().catch(report('pending deletes'));
   };
   browser.alarms.onAlarm.addListener(onAlarm);
-  const syncAlarm = async (): Promise<void> => {
-    if (await sessionCacheItem.hasPendingDeletes()) {
+  let alarmActive: boolean | null = null;
+  const syncAlarm = async (hasPending?: boolean): Promise<void> => {
+    const pending = hasPending ?? (await sessionCacheItem.hasPendingDeletes());
+    if (pending === alarmActive) return;
+    if (pending) {
       if (!(await browser.alarms.get('weekrow-deletes')))
         await browser.alarms.create('weekrow-deletes', { periodInMinutes: 1 });
     } else await browser.alarms.clear('weekrow-deletes');
+    alarmActive = pending;
   };
   let alarmChain = Promise.resolve();
-  const updateAlarm = (): void => {
-    alarmChain = alarmChain.then(syncAlarm).catch(report('delete alarm'));
+  const updateAlarm = (hasPending?: boolean): void => {
+    alarmChain = alarmChain.then(() => syncAlarm(hasPending)).catch(report('delete alarm'));
   };
-  const onStorage = (_changes: unknown, area: string): void => {
-    if (area === 'session') updateAlarm();
+  const onStorage = (changes: Record<string, { newValue?: unknown }>, area: string): void => {
+    if (area !== 'session') return;
+    const keys = Object.keys(changes);
+    if (!keys.length) updateAlarm();
+    else if ('weekrowCache' in changes) {
+      const pending = (changes.weekrowCache?.newValue as { pendingDeletes?: object } | undefined)
+        ?.pendingDeletes;
+      updateAlarm(Object.keys(pending ?? {}).length > 0);
+    }
   };
   browser.storage.onChanged.addListener(onStorage);
   updateAlarm();

@@ -29,21 +29,15 @@ import {
   startOfDay,
   spanBounds,
 } from './time';
-import type {
-  GroupKind,
-  Item,
-  ItemState,
-  ItemView,
-  ListGroup,
-  ModelInput,
-  WeekView,
-} from './types';
+import type { GroupKind, Item, ItemView, ListGroup, ModelInput, WeekView } from './types';
 
 interface Placed {
   view: ItemView;
   slot: Slot;
   /** Dated in the shown span. */
   datedInSpan: boolean;
+  // Parsed due epoch milliseconds for sorting without repeated Temporal parsing.
+  dueMs: number | null;
 }
 
 function placementContext(
@@ -74,27 +68,13 @@ function placementContext(
   };
 }
 
-function isDatedInSpan(item: Item, context: PlacementContext): boolean {
-  const due = parseInstant(item.due);
-  return due !== null && isInSpan(plainDateOf(due, context.timeZone), context);
-}
-
-/** A custom task with a date before today. */
-function canMoveToToday(item: Item, state: ItemState, context: PlacementContext): boolean {
-  const due = parseInstant(item.due);
-  return (
-    item.kind === 'note' &&
-    state === 'open' &&
-    due !== null &&
-    Temporal.PlainDate.compare(plainDateOf(due, context.timeZone), context.today) < 0
-  );
-}
-
 function placeItem(item: Item, input: ModelInput, context: PlacementContext): Placed | null {
   const state = itemState(item);
   const doneChips = doneChipsFor(item, state);
   const hasWarning = hasWarningChip(doneChips);
-  const slot = slotFor(item, state, hasWarning, context);
+  const due = parseInstant(item.due);
+  const dueDate = due !== null ? plainDateOf(due, context.timeZone) : null;
+  const slot = slotFor(item, state, hasWarning, context, due, dueDate);
   if (slot === null) return null;
   const gradeStatuses =
     item.courseId !== null ? input.customGradeStatuses[item.courseId] : undefined;
@@ -111,13 +91,18 @@ function placeItem(item: Item, input: ModelInput, context: PlacementContext): Pl
     doneChips,
     hasWarning,
     checkboxDisabled: redoBlocksDone(item),
-    canMoveToToday: canMoveToToday(item, state, context),
+    canMoveToToday:
+      item.kind === 'note' &&
+      state === 'open' &&
+      dueDate !== null &&
+      Temporal.PlainDate.compare(dueDate, context.today) < 0,
     isLookAhead: isLookAheadSlot(slot),
   };
   return {
     view,
     slot,
-    datedInSpan: isDatedInSpan(item, context),
+    datedInSpan: dueDate !== null && isInSpan(dueDate, context),
+    dueMs: due?.epochMilliseconds ?? null,
   };
 }
 
@@ -157,9 +142,9 @@ function hasContent(group: ListGroup): boolean {
   );
 }
 
-function dayGroupKind(date: string, context: PlacementContext): GroupKind {
-  if (date === context.today.toString()) return 'today';
-  if (date === context.tomorrow.toString()) return 'tomorrow';
+function dayGroupKind(date: string, today: string, tomorrow: string): GroupKind {
+  if (date === today) return 'today';
+  if (date === tomorrow) return 'tomorrow';
   return 'day';
 }
 
@@ -167,15 +152,11 @@ type ItemComparator = (a: ItemView, b: ItemView) => number;
 
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
-function dueMilliseconds(view: ItemView): number | null {
-  return parseInstant(view.due)?.epochMilliseconds ?? null;
-}
-
 /** By date in the given direction. Undated items come after dated ones in both directions. */
-function byDue(direction: 1 | -1): ItemComparator {
+function byDue(direction: 1 | -1, dueTimes: ReadonlyMap<ItemView, number | null>): ItemComparator {
   return (a, b) => {
-    const left = dueMilliseconds(a);
-    const right = dueMilliseconds(b);
+    const left = dueTimes.get(a) ?? null;
+    const right = dueTimes.get(b) ?? null;
     if (left === null || right === null) return (left === null ? 1 : 0) - (right === null ? 1 : 0);
     return direction * (left - right);
   };
@@ -191,8 +172,6 @@ function thenBy(...comparators: ItemComparator[]): ItemComparator {
   };
 }
 
-const byDueAscending: ItemComparator = byDue(1);
-const byDueDescending: ItemComparator = byDue(-1);
 const byTitle: ItemComparator = (a, b) => collator.compare(a.title, b.title);
 const byKey: ItemComparator = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
@@ -202,16 +181,23 @@ function buildGroups(
   byCourse: ItemComparator,
   loading: NonNullable<ModelInput['loading']>,
 ): ListGroup[] {
+  const todayStr = context.today.toString();
+  const tomorrowStr = context.tomorrow.toString();
   const pastDue = emptyGroup('past_due', null);
   const noDueDate = emptyGroup('no_due_date', null);
   const done = emptyGroup('done', null);
   const days = new Map<string, ListGroup>();
+  const dueTimes = new Map<ItemView, number | null>();
   // A day whose planner items have not arrived shows placeholders and no items.
   for (const date of loading.days) {
-    days.set(date, { ...emptyGroup(dayGroupKind(date, context), date), loading: true });
+    days.set(date, {
+      ...emptyGroup(dayGroupKind(date, todayStr, tomorrowStr), date),
+      loading: true,
+    });
   }
 
-  for (const { view, slot } of placed) {
+  for (const { view, slot, dueMs } of placed) {
+    dueTimes.set(view, dueMs);
     switch (slot.group) {
       case 'past_due':
         if (!loading.pastDue) pastDue[slot.list].push(view);
@@ -225,7 +211,8 @@ function buildGroups(
         break;
       case 'day': {
         const group =
-          days.get(slot.date) ?? emptyGroup(dayGroupKind(slot.date, context), slot.date);
+          days.get(slot.date) ??
+          emptyGroup(dayGroupKind(slot.date, todayStr, tomorrowStr), slot.date);
         if (group.loading !== true) group.items.push(view);
         days.set(slot.date, group);
         break;
@@ -233,8 +220,8 @@ function buildGroups(
     }
   }
 
-  const newestFirst = thenBy(byDueDescending, byCourse, byTitle, byKey);
-  const chronological = thenBy(byDueAscending, byCourse, byTitle, byKey);
+  const newestFirst = thenBy(byDue(-1, dueTimes), byCourse, byTitle, byKey);
+  const chronological = thenBy(byDue(1, dueTimes), byCourse, byTitle, byKey);
   const byCourseThenTitle = thenBy(byCourse, byTitle, byKey);
   pastDue.items.sort(newestFirst);
   pastDue.older.sort(newestFirst);

@@ -120,10 +120,12 @@ export function slotFor(
   state: ItemState,
   hasWarning: boolean,
   context: PlacementContext,
+  parsedDue?: Temporal.Instant | null,
+  parsedDate?: Temporal.PlainDate | null,
 ): Slot | null {
-  const due = parseInstant(item.due);
+  const due = parsedDue !== undefined ? parsedDue : parseInstant(item.due);
   if (due === null) return undatedSlot(item, state, hasWarning, context);
-  const date = plainDateOf(due, context.timeZone);
+  const date = parsedDate ?? plainDateOf(due, context.timeZone);
   if (state === 'done') return doneSlot(due, date, hasWarning, item, context);
   if (item.isReminder) return reminderSlot(date, context);
   const lookAhead = isLookAheadDate(date, context);

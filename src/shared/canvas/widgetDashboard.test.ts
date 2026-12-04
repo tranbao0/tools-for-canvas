@@ -93,6 +93,8 @@ describe('isDarkWidget', () => {
     widget.style.backgroundColor = 'transparent';
     widget.parentElement!.style.backgroundColor = 'rgb(20, 20, 20)';
     expect(isDarkWidget(widget)).toBe(true);
+    widget.parentElement!.style.backgroundColor = 'rgb(250, 250, 250)';
+    expect(isDarkWidget(widget)).toBe(false);
   });
 });
 

@@ -17,10 +17,11 @@ import { seenNotesItem, settingsItem } from './storage';
 /** How long a change waits for the next one, so one round of changes sends one message. */
 const COALESCE_MS = 50;
 
-const MESSAGE: PageChangedMessage = { type: 'weekrow:changed' };
+const CONTEXT_MESSAGE: PageChangedMessage = { type: 'weekrow:changed' };
+const DATA_MESSAGE: PageChangedMessage = { type: 'weekrow:changed', scope: 'data' };
 
 /** Sends the message to every open tab whose page has exactly this origin. */
-async function notifyTabsOf(origin: string): Promise<void> {
+async function notifyTabsOf(origin: string, message: PageChangedMessage): Promise<void> {
   const pattern = originMatchPattern(origin);
   if (pattern === null) return;
   const tabs = await browser.tabs.query({ url: pattern });
@@ -30,7 +31,7 @@ async function notifyTabsOf(origin: string): Promise<void> {
       .map((tab) =>
         // A tab with no in-page script, such as a page of the saved Canvas with no list, has no
         // receiver, and the browser then rejects the message.
-        browser.tabs.sendMessage(tab.id as number, MESSAGE).catch(() => undefined),
+        browser.tabs.sendMessage(tab.id as number, message).catch(() => undefined),
       ),
   );
 }
@@ -40,39 +41,54 @@ Wires the change events to the message. Call it once, synchronously, at the top 
 background. In tests, the returned function removes the listeners.
 */
 export function wirePageSync(): () => void {
-  const origins = new Set<string>();
+  // Maps each origin to whether settings, tools or the saved address changed in the batch.
+  const pending = new Map<string, boolean>();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let knownOrigin: string | null | undefined;
 
   function flush(): void {
     timer = null;
-    const batch = [...origins];
-    origins.clear();
-    for (const origin of batch) {
-      notifyTabsOf(origin).catch((error: unknown) => logFailure('page change message', error));
+    const batch = [...pending];
+    pending.clear();
+    for (const [origin, context] of batch) {
+      notifyTabsOf(origin, context ? CONTEXT_MESSAGE : DATA_MESSAGE).catch((error: unknown) =>
+        logFailure('page change message', error),
+      );
     }
   }
 
-  function schedule(...candidates: (string | null)[]): void {
+  function schedule(context: boolean, ...candidates: (string | null)[]): void {
     for (const origin of candidates) {
-      if (origin !== null && isUsableOrigin(origin)) origins.add(origin);
+      if (origin !== null && isUsableOrigin(origin)) {
+        pending.set(origin, context || pending.get(origin) === true);
+      }
     }
-    timer ??= setTimeout(flush, COALESCE_MS);
+    if (pending.size > 0) timer ??= setTimeout(flush, COALESCE_MS);
   }
 
-  const onChange = (): void => {
+  const notifyCurrent = (context: boolean): void => {
+    if (knownOrigin !== undefined) {
+      schedule(context, knownOrigin);
+      return;
+    }
     canvasOriginItem
       .getValue()
-      .then((origin) => schedule(origin))
+      .then((origin) => {
+        if (knownOrigin === undefined) knownOrigin = origin;
+        schedule(context, knownOrigin);
+      })
       .catch((error: unknown) => logFailure('page change message', error));
   };
-  const stopItems = watchItems(
-    [changeMarkerItem, settingsItem, seenNotesItem, toolsSettingsItem],
-    onChange,
-  );
-  const stopOrigin = canvasOriginItem.watch((origin, previous) => schedule(origin, previous));
+  const stopData = watchItems([changeMarkerItem, seenNotesItem], () => notifyCurrent(false));
+  const stopContext = watchItems([settingsItem, toolsSettingsItem], () => notifyCurrent(true));
+  const stopOrigin = canvasOriginItem.watch((origin, previous) => {
+    knownOrigin = origin;
+    schedule(true, origin, previous);
+  });
   if (import.meta.env.MODE !== 'test') return () => undefined;
   return () => {
-    stopItems();
+    stopData();
+    stopContext();
     stopOrigin();
     if (timer !== null) clearTimeout(timer);
   };

@@ -127,16 +127,24 @@ function detailsOf(row: HTMLElement): string | undefined {
   return line === '' ? undefined : line;
 }
 
+function allOwnNodes(list: NodeList): boolean {
+  for (let i = 0; i < list.length; i += 1) {
+    const node = list[i]!;
+    if (!(node instanceof Element && node.hasAttribute(OWN))) return false;
+  }
+  return true;
+}
+
 /** Whether a batch of changes is more than the view's own nodes. */
 function isForeign(records: readonly MutationRecord[]): boolean {
-  return records.some((record) => {
-    if (record.target instanceof Element && record.target.closest(`[${OWN}]`) !== null)
-      return false;
-    const nodes = [...record.addedNodes, ...record.removedNodes];
-    return !(
-      nodes.length > 0 && nodes.every((node) => node instanceof Element && node.hasAttribute(OWN))
-    );
-  });
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i]!;
+    if (record.target instanceof Element && record.target.closest(`[${OWN}]`) !== null) continue;
+    const hasNodes = record.addedNodes.length > 0 || record.removedNodes.length > 0;
+    if (hasNodes && allOwnNodes(record.addedNodes) && allOwnNodes(record.removedNodes)) continue;
+    return true;
+  }
+  return false;
 }
 
 /** The side panel icon, which the pane fills while it is open (`PANE_ICON_SHAPES`). */

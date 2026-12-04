@@ -646,6 +646,8 @@ export function createDataOwner(deps: DataOwnerDeps): DataOwner {
   /** A write finished or failed since the last forced round, so Canvas may differ from the cache. */
   let syncAfterWrites = false;
   let persistChain: Promise<void> = Promise.resolve();
+  let persistQueued = false;
+  let pendingPersist: SessionCache | null = null;
 
   /** The latest-send timers of delayed task deletes, by task id. */
   const deleteTimers = new Map<string, unknown>();
@@ -686,10 +688,18 @@ export function createDataOwner(deps: DataOwnerDeps): DataOwner {
   }
 
   function persist(): void {
-    const value = cache;
+    pendingPersist = cache;
+    if (persistQueued) return;
+    persistQueued = true;
     persistChain = persistChain
-      .then(() => store.cache.setValue(value))
-      .catch((error: unknown) => deps.log('cache write', error));
+      .then(() => {
+        persistQueued = false;
+        return store.cache.setValue(pendingPersist);
+      })
+      .catch((error: unknown) => {
+        persistQueued = false;
+        deps.log('cache write', error);
+      });
   }
 
   /** Writes a new change marker, so every surface asks for its state again. */

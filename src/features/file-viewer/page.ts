@@ -857,8 +857,14 @@ export async function startViewer(): Promise<void> {
     sender: Browser.runtime.MessageSender,
     respond: (reply: { opened: boolean }) => void,
   ): boolean | undefined => {
-    const request = message as { type?: unknown; fileId?: unknown; address?: unknown } | null;
+    const request = message as {
+      type?: unknown;
+      scope?: unknown;
+      fileId?: unknown;
+      address?: unknown;
+    } | null;
     if (request?.type === 'weekrow:changed') {
+      if (request.scope === 'data') return undefined;
       void readContext().then(
         (latest) => {
           if (!active()) return;

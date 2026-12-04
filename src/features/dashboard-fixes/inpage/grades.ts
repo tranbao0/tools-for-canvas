@@ -15,7 +15,6 @@
 import {
   findGradeWidgets,
   inEditMode,
-  findPagedWidgets,
   type GradeCards,
 } from '../../../shared/canvas/widgetDashboard';
 import { t } from '../../../shared/ui/i18n';
@@ -39,7 +38,21 @@ export function gradeText(course: Pick<DashboardCourse, 'score' | 'grade'>): str
   return t('gradeNA');
 }
 
-/** The id of the course a native card shows, from its test id. */
+function pagerTotalOf(widget: HTMLElement): number | null {
+  const nav = widget.querySelector(
+    '[data-testid="pagination-container"] nav, [data-testid="pagination-container"] [role="navigation"]',
+  );
+  if (nav === null) return null;
+  let total = 0;
+  let current = false;
+  for (const button of nav.querySelectorAll('ul button')) {
+    const text = button.textContent?.trim() ?? '';
+    if (!/^\d{1,6}$/.test(text)) continue;
+    total = Math.max(total, Number(text));
+    if (button.getAttribute('aria-current') === 'page') current = true;
+  }
+  return current && total >= 2 ? total : null;
+}
 function cardCourseId(card: HTMLElement): string {
   return (card.getAttribute('data-testid') ?? '').replace('course-grade-card-', '');
 }
@@ -362,9 +375,9 @@ export function gradesFix(store: GradeVisibilityStore = { observed: new Map() })
     const missing = template === undefined ? [] : courses.filter((course) => !shown.has(course.id));
     // Canvas's pager and the steady navigator give way only when the page shows a card for every
     // page that the pager of Canvas reaches. A grid that is short of cards keeps the pager.
-    const pages = findPagedWidgets(context.doc).find(({ widget }) => widget === found.widget);
+    const totalPages = pagerTotalOf(found.widget);
     const covered =
-      pages === undefined || native.length + missing.length > (pages.total - 1) * CARDS_PER_PAGE;
+      totalPages === null || native.length + missing.length > (totalPages - 1) * CARDS_PER_PAGE;
     found.widget.toggleAttribute('data-wr-grades', covered);
     const widgetId = (found.widget.getAttribute('data-testid') ?? '').replace(/^widget-/, '');
     const visibility = context.data?.gradeVisibilities;

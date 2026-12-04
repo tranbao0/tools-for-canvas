@@ -22,7 +22,7 @@ import { isFixNode, type Fix, type FixContext } from './context';
 import { gradesFix, type GradeVisibilityStore } from './grades';
 import { pagerFix } from './pager';
 import { peopleFix } from './people';
-import { findGradeWidgets } from '../../../shared/canvas/widgetDashboard';
+import { findGradeWidgets, type GradeCards } from '../../../shared/canvas/widgetDashboard';
 import { FIXES_CSS } from './styles';
 
 /** How long a batch of page changes waits for the next one. */
@@ -50,16 +50,27 @@ export interface FixesEngine {
 
 type FixKey = keyof DashboardFixesSettings;
 
+function allFixNodes(list: NodeList): boolean {
+  for (let i = 0; i < list.length; i += 1) {
+    if (!isFixNode(list[i]!)) return false;
+  }
+  return true;
+}
+
 /** Whether a change of the page concerns the fixes: it is not their own. */
 function isForeign(records: readonly MutationRecord[]): boolean {
-  return records.some((record) => {
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i]!;
     if (record.type === 'attributes') {
-      return !(record.target instanceof Element && record.target.closest('[data-wr-own]'));
+      if (!(record.target instanceof Element && record.target.closest('[data-wr-own]')))
+        return true;
+      continue;
     }
-    const nodes = [...record.addedNodes, ...record.removedNodes];
-    if (nodes.length > 0 && nodes.every(isFixNode)) return false;
-    return !(record.target instanceof Element && record.target.closest('[data-wr-own]'));
-  });
+    const hasNodes = record.addedNodes.length > 0 || record.removedNodes.length > 0;
+    if (hasNodes && allFixNodes(record.addedNodes) && allFixNodes(record.removedNodes)) continue;
+    if (!(record.target instanceof Element && record.target.closest('[data-wr-own]'))) return true;
+  }
+  return false;
 }
 
 export function createFixesEngine(options: FixesEngineOptions): FixesEngine {
@@ -123,7 +134,8 @@ export function createFixesEngine(options: FixesEngineOptions): FixesEngine {
       style.id = STYLE_ID;
       style.setAttribute('data-wr-own', 'style');
     }
-    style.textContent = [FIXES_CSS, ...blocks.values()].join('\n');
+    const css = [FIXES_CSS, ...blocks.values()].join('\n');
+    if (style.textContent !== css) style.textContent = css;
     if (!style.isConnected) (doc.head ?? doc.documentElement).append(style);
   }
 
@@ -203,7 +215,7 @@ export function createFixesEngine(options: FixesEngineOptions): FixesEngine {
     ) {
       startRead();
     }
-    retryIfNeeded();
+    retryIfNeeded(widgets);
     // The observer sees the changes of this pass as its own, so it does not ask for another.
     renderCss();
     observer?.takeRecords();
@@ -270,9 +282,9 @@ export function createFixesEngine(options: FixesEngineOptions): FixesEngine {
     retryAttempt = 0;
   }
 
-  function retryIfNeeded(): void {
+  function retryIfNeeded(widgets: readonly GradeCards[]): void {
     if (!enabled('allCourseGrades') || reading || retryTimer !== null || retryAttempt >= 3) return;
-    const disagrees = findGradeWidgets(doc).some((found) => {
+    const disagrees = widgets.some((found) => {
       const id = (found.widget.getAttribute('data-testid') ?? '').replace(/^widget-/, '');
       const contrary = found.gradesHidden;
       return (

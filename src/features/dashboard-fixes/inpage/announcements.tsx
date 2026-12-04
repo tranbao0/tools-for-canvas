@@ -126,6 +126,13 @@ interface View {
    * hold (`over` is false), then leaves once Canvas has taken the mark.
    */
   leaving: Map<string, { over: boolean; timer: ReturnType<typeof setTimeout> | null }>;
+  // Keys for skipping unchanged Preact renders, filter renders, and style reads on unrelated DOM churn.
+  paintedKey: string;
+  filterKey: string;
+  nativeKey: string;
+  nativeInput: Element | null;
+  fontKey: string;
+  fontBlock: Element | null;
 }
 
 type Mode = 'list' | 'search' | 'range';
@@ -158,6 +165,7 @@ export function announcementsFix(): Fix {
   const bodies = new Map<string, AnnouncementBody>();
   const views = new Map<HTMLElement, View>();
   let store: AnnouncementStore | null = null;
+  let storeRev = 0;
   /** The announcement whose message should take the focus once it shows. */
   let focusOpened: string | null = null;
   let current: FixContext | null = null;
@@ -843,9 +851,11 @@ export function announcementsFix(): Fix {
       next.scrollTop = view.saved?.key === model.scrollKey ? view.saved.top : 0;
     }
     view.scrollKey = model.scrollKey;
+    view.paintedKey = `${storeRev}|${view.read}|${view.courseId}`;
   }
 
   function paintAll(): void {
+    storeRev += 1;
     if (painting) return;
     painting = true;
     queueMicrotask(() => {
@@ -887,16 +897,27 @@ export function announcementsFix(): Fix {
       saved: null,
       listAt: null,
       leaving: new Map(),
+      paintedKey: '',
+      filterKey: '',
+      nativeKey: '',
+      nativeInput: null,
+      fontKey: '',
+      fontBlock: null,
     };
     views.set(widget.widget, made);
     return made;
   }
 
   /** The shadow host inherits the Canvas font. */
-  function matchBodyType(view: View): void {
-    const win = view.host.ownerDocument.defaultView;
-    if (!win) return;
-    const font = win.getComputedStyle(view.widget.filterBlock).fontFamily;
+  function matchBodyType(view: View, dark: boolean): void {
+    const doc = view.host.ownerDocument;
+    const win = doc.defaultView;
+    const block = view.widget.filterBlock;
+    const key = `${doc.styleSheets.length}|${dark ? 1 : 0}|${block.className}|${block.getAttribute('style') ?? ''}|${doc.body?.className ?? ''}|${doc.documentElement.className}`;
+    if (!win || (view.fontBlock === block && view.fontKey === key)) return;
+    view.fontBlock = block;
+    view.fontKey = key;
+    const font = win.getComputedStyle(block).fontFamily;
     if (view.host.style.fontFamily !== font) view.host.style.fontFamily = font;
   }
 
@@ -978,17 +999,29 @@ export function announcementsFix(): Fix {
     for (const name of ['padding-top', 'padding-bottom']) set(name, own.getPropertyValue(name));
   }
 
+  function setStyle(el: HTMLElement, name: string, value: string): void {
+    if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+  }
+
   /**
    * Gives the course filter the look of the read filter next to it, from the computed style of
    * the read filter: its box, its type and its colors, in any theme. The widget's own select is
    * the reference, so a change of the package follows.
    */
-  function matchNative(field: HTMLElement, widget: AnnouncementsWidget): void {
+  function matchNative(
+    field: HTMLElement,
+    widget: AnnouncementsWidget,
+    viewState: View,
+    dark: boolean,
+  ): void {
     const input = widget.filterBlock.querySelector('input');
     const label = widget.filterBlock.querySelector('label');
     const select = field.querySelector('select');
-    const view = field.ownerDocument.defaultView;
+    const doc = field.ownerDocument;
+    const view = doc.defaultView;
     if (input === null || select === null || view === null) return;
+    const key = `${doc.styleSheets.length}|${dark ? 1 : 0}|${input.className}|${input.getAttribute('style') ?? ''}|${label?.className ?? ''}|${label?.getAttribute('style') ?? ''}|${widget.filterBlock.className}|${widget.filterBlock.getAttribute('style') ?? ''}`;
+    if (viewState.nativeInput === input && viewState.nativeKey === key) return;
     const native = view.getComputedStyle(input);
     for (const name of [
       'height',
@@ -1002,7 +1035,7 @@ export function announcementsFix(): Fix {
       'padding-left',
       'padding-right',
     ]) {
-      select.style.setProperty(name, native.getPropertyValue(name));
+      setStyle(select, name, native.getPropertyValue(name));
     }
     // InstUI paints the field border on a wrapper around its input.
     let box: HTMLElement = input;
@@ -1020,21 +1053,21 @@ export function announcementsFix(): Fix {
     }
     const frame = view.getComputedStyle(box);
     for (const name of ['height', 'border-radius', 'background-color']) {
-      select.style.setProperty(name, frame.getPropertyValue(name));
+      setStyle(select, name, frame.getPropertyValue(name));
     }
     // Longhands, because not every browser computes the border shorthands.
     for (const part of ['width', 'style', 'color']) {
-      select.style.setProperty(`border-${part}`, frame.getPropertyValue(`border-top-${part}`));
+      setStyle(select, `border-${part}`, frame.getPropertyValue(`border-top-${part}`));
     }
-    select.style.setProperty('--wr-option-ink', native.color);
-    select.style.setProperty('--wr-option-background', native.backgroundColor);
+    setStyle(select, '--wr-option-ink', native.color);
+    setStyle(select, '--wr-option-background', native.backgroundColor);
     const text = field.querySelector('label');
     if (label !== null && text !== null) {
       let leaf: Element = label;
       while (leaf.firstElementChild) leaf = leaf.firstElementChild;
       const own = view.getComputedStyle(leaf);
       for (const name of ['font-family', 'font-size', 'font-weight', 'line-height', 'color']) {
-        text.style.setProperty(name, own.getPropertyValue(name));
+        setStyle(text, name, own.getPropertyValue(name));
       }
       lineUp(text, label, box, widget.filterBlock, view);
     }
@@ -1044,33 +1077,49 @@ export function announcementsFix(): Fix {
     const caret = field.querySelector<HTMLElement>('.wr-caret');
     if (arrow !== null && caret !== null) {
       const style = view.getComputedStyle(arrow);
-      caret.style.color = style.color;
-      caret.style.fontSize = style.fontSize;
+      if (caret.style.color !== style.color) caret.style.color = style.color;
+      if (caret.style.fontSize !== style.fontSize) caret.style.fontSize = style.fontSize;
     }
     const width = box.getBoundingClientRect().width;
     const wrapper = field.querySelector<HTMLElement>('.wr-select');
-    if (wrapper !== null && width > 0) wrapper.style.minWidth = `${width}px`;
+    if (wrapper !== null && width > 0) {
+      const minWidth = `${width}px`;
+      if (wrapper.style.minWidth !== minWidth) wrapper.style.minWidth = minWidth;
+      viewState.nativeInput = input;
+      viewState.nativeKey = key;
+    }
   }
 
-  function drawFilter(context: FixContext, view: View, courses: DashboardCourse[]): void {
+  function drawFilter(
+    context: FixContext,
+    view: View,
+    courses: DashboardCourse[],
+    dark: boolean,
+  ): void {
     const { widget } = view;
     const field = bayOf(widget, 'filter', () => context.doc.createElement('div'));
     if (field.previousElementSibling !== widget.filterBlock) widget.filterBlock.after(field);
-    render(
-      <CourseFilter
-        id={`wr-course-filter-${widget.widget.getAttribute('data-testid') ?? ''}`}
-        courses={courses}
-        value={view.courseId}
-        onChange={(id) => {
-          view.courseId = id;
-          view.shown = RESULT_STEP;
-          paint(view);
-          context.again();
-        }}
-      />,
-      field,
-    );
-    matchNative(field, widget);
+    const widgetId = widget.widget.getAttribute('data-testid') ?? '';
+    const filterKey = `${widgetId}|${view.courseId}|${courses.map((c) => `${c.id}:${c.name}`).join(',')}`;
+    if (view.filterKey !== filterKey || field.childElementCount === 0) {
+      view.filterKey = filterKey;
+      view.nativeInput = null;
+      render(
+        <CourseFilter
+          id={`wr-course-filter-${widgetId}`}
+          courses={courses}
+          value={view.courseId}
+          onChange={(id) => {
+            view.courseId = id;
+            view.shown = RESULT_STEP;
+            paint(view);
+            context.again();
+          }}
+        />,
+        field,
+      );
+    }
+    matchNative(field, widget, view, dark);
   }
 
   /** Gives a widget back to Canvas: its list and pager show again. */
@@ -1116,16 +1165,16 @@ export function announcementsFix(): Fix {
         widget.filterBlock.toggleAttribute('data-wr-fb', true);
         // Canvas's list and pager give way from the first pass on, so no flash shows.
         widget.widget.toggleAttribute('data-wr-filtered', true);
-        if (context.data !== null) drawFilter(context, view, context.data.courses);
-        if (view.host.parentElement !== widget.bar) widget.bar.append(view.host);
-        matchBodyType(view);
         // The hosts take the theme of the widget, which their shadow roots cannot see.
         const dark = isDarkWidget(widget.widget);
+        if (context.data !== null) drawFilter(context, view, context.data.courses, dark);
+        if (view.host.parentElement !== widget.bar) widget.bar.append(view.host);
+        matchBodyType(view, dark);
         widget.widget.toggleAttribute('data-wr-dark', dark);
         widget.widget
           .querySelectorAll(MINE)
           .forEach((host) => host.toggleAttribute('data-wr-dark', dark));
-        paint(view);
+        if (view.paintedKey !== `${storeRev}|${view.read}|${view.courseId}`) paint(view);
       }
       // A widget that React removed has no list any more.
       for (const [element, view] of views) {
@@ -1143,6 +1192,7 @@ export function announcementsFix(): Fix {
     remove() {
       store?.dispose();
       store = null;
+      storeRev = 0;
       const doc = current?.doc;
       current = null;
       for (const view of views.values()) {

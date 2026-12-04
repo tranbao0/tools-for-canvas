@@ -48,6 +48,9 @@ describe('isCanvasDocument', () => {
     expect(isCanvasDocument(page('<script>var MY_INST = 1; var NOT_ENV = 2;</script>', ''))).toBe(
       false,
     );
+    expect(
+      isCanvasDocument(page(`<script type="application/json">${HEAD_SCRIPT}</script>`, '')),
+    ).toBe(false);
   });
 
   it('checks the global document when called with no argument', () => {

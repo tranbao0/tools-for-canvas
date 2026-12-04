@@ -42,7 +42,6 @@ function releaseInert(root: ParentNode): void {
 
 /** Set on the body while a list owns the layout. Every release removes it. */
 const LAYOUT_ATTRIBUTE = 'data-weekrow-column';
-/** The card over the slot is this high at least, whatever the box of the widget it covers. */
 const SLOT_MIN_HEIGHT_PX = 420;
 /** The gutter when the page has no widget grid to measure it in. */
 const FALLBACK_GUTTER_PX = 24;
@@ -104,6 +103,20 @@ export function claimDashboardLayout(
   let stopped = false;
   let deadline: number | undefined;
   let frame: number | undefined;
+  let stickFrame: number | undefined;
+  let lastSlotTop = NaN;
+  let lastSlotCard: HTMLElement | null = null;
+  let minimizedTarget: Element | null = null;
+  try {
+    view.CSS?.registerProperty?.({
+      name: '--wr-slot-top',
+      syntax: '<length>',
+      inherits: false,
+      initialValue: '0px',
+    });
+  } catch {
+    // Already registered or unsupported in the test DOM.
+  }
   /** A pass that a size change asked for measures again, even when no anchor changed. */
   let forced = false;
   let applied: unknown[] = [];
@@ -133,34 +146,48 @@ export function claimDashboardLayout(
 
   const onScroll = (event: Event): void => {
     const target = event.target as HTMLElement;
-    // A card that left the page or is not displayed loses its scroll offset, and the scroll event
-    // of that reset comes after the change. It must not replace the position that comes back.
-    if (target.getClientRects().length === 0) return;
     const part = scrollPartOf(target);
-    // A part that is hidden reports no position of its own.
-    if (part !== null && !target.hidden) positions.set(part, target.scrollTop);
+    // A part that is hidden or not displayed reports no position of its own.
+    if (part === null || target.hidden || target.getClientRects().length === 0) return;
+    positions.set(part, target.scrollTop);
   };
 
   function cardRoot(): ShadowRoot | null {
     return container.firstElementChild?.shadowRoot ?? null;
   }
 
+  const cardEl = (root = cardRoot()): HTMLElement | null =>
+    root?.querySelector<HTMLElement>('.wr') ?? null;
+
   /** The student minimized the card to its header bar. */
   function isMinimized(): boolean {
-    return cardRoot()?.querySelector('.wr[data-minimized]') != null;
+    return cardEl()?.hasAttribute('data-minimized') === true;
   }
 
   // A minimized card leaves the overlay and closes the column up, so a change of the state in the
   // card places it again.
   let minimizedSeen = false;
   let revealCard = false;
+  function observeMinimizeRoot(root: ShadowRoot): void {
+    const card = cardEl(root);
+    if (card !== null && card === minimizedTarget) return;
+    minimizeObserver.disconnect();
+    minimizedTarget = card;
+    if (card !== null) {
+      minimizeObserver.observe(card, { attributes: true, attributeFilter: ['data-minimized'] });
+      minimizeObserver.observe(root, { childList: true });
+    } else {
+      minimizeObserver.observe(root, { childList: true, subtree: true });
+    }
+  }
+
   const minimizeObserver = new MutationObserver(() => {
+    const root = cardRoot();
+    if (root !== null) observeMinimizeRoot(root);
     const minimized = isMinimized();
     if (minimized !== minimizedSeen) {
       minimizedSeen = minimized;
-      const until = Number(
-        cardRoot()?.querySelector('.wr')?.getAttribute('data-minimize-follow-until'),
-      );
+      const until = Number(cardEl(root)?.getAttribute('data-minimize-follow-until'));
       revealCard = until > Date.now();
       schedule(false);
     }
@@ -168,17 +195,15 @@ export function claimDashboardLayout(
 
   function trackCard(): void {
     const root = cardRoot();
-    if (root === null || root === scrollRoot) return;
+    if (root === null || root === scrollRoot) {
+      if (root !== null) observeMinimizeRoot(root);
+      return;
+    }
     scrollRoot?.removeEventListener('scroll', onScroll, true);
     scrollRoot = root;
-    root.addEventListener('scroll', onScroll, true);
-    minimizeObserver.disconnect();
-    minimizeObserver.observe(root, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['data-minimized'],
-    });
+    root.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    minimizedTarget = null;
+    observeMinimizeRoot(root);
     // A card can already be minimized when the observing starts, for example a saved state.
     minimizedSeen = isMinimized();
   }
@@ -220,7 +245,8 @@ export function claimDashboardLayout(
   function claim(slot: CourseWorkSlot): void {
     if (!slot.wrapper.hasAttribute(REPLACED_ATTRIBUTE))
       slot.wrapper.setAttribute(REPLACED_ATTRIBUTE, '');
-    setInlineStyles(slot.wrapper, { visibility: 'hidden' });
+    if (slot.wrapper.style.visibility !== 'hidden')
+      setInlineStyles(slot.wrapper, { visibility: 'hidden' });
     // A control of the widget that makes itself visible must still take no focus or clicks.
     if (!slot.widget.inert) {
       slot.widget.inert = true;
@@ -328,20 +354,40 @@ export function claimDashboardLayout(
     trackCard();
     restoreScroll();
     if (reveal && slot !== null) {
-      const card = cardRoot()?.querySelector<HTMLElement>('.wr');
+      const card = cardEl();
       const top = card?.getBoundingClientRect().top;
       if (top !== undefined && (top < 0 || top >= view.innerHeight))
         card?.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
   }
 
-  /** Canvas has overflow ancestors, so the card follows page scroll within its own slot. */
   function stick(): void {
-    if (container.firstElementChild?.getAttribute('data-panel') !== 'slot') return;
-    const card = cardRoot()?.querySelector<HTMLElement>('.wr');
-    const gap = 12;
-    card?.style.setProperty('--wr-slot-gap', `${gap}px`);
-    card?.style.setProperty('--wr-slot-top', `${gap - container.getBoundingClientRect().top}px`);
+    if (
+      !container.isConnected ||
+      container.firstElementChild?.getAttribute('data-panel') !== 'slot'
+    )
+      return;
+    const card = cardEl();
+    if (!card) return;
+    if (card !== lastSlotCard) {
+      lastSlotCard = card;
+      lastSlotTop = NaN;
+    }
+    const nextTop = 12 - container.getBoundingClientRect().top;
+    if (Math.abs(nextTop - lastSlotTop) < 0.25) return;
+    lastSlotTop = nextTop;
+    card.style.setProperty('--wr-slot-top', `${nextTop}px`);
+  }
+
+  function onPageScroll(event: Event): void {
+    const target = event.target;
+    // Ignore scrolls inside the card or sibling widgets that cannot move the slot container.
+    if (target !== view && !(target instanceof Node && target.contains(container))) return;
+    if (stopped || stickFrame !== undefined) return;
+    stickFrame = view.requestAnimationFrame(() => {
+      stickFrame = undefined;
+      stick();
+    });
   }
 
   function startWait(): void {
@@ -360,9 +406,12 @@ export function claimDashboardLayout(
     deadline = undefined;
   }
 
-  function place(force: boolean, reveal: boolean): void {
-    const grid = findWidgetGrid(doc);
-    const slot = findCourseWorkSlot(doc);
+  function place(
+    force: boolean,
+    reveal: boolean,
+    grid: WidgetGrid | null,
+    slot: CourseWorkSlot | null,
+  ): boolean {
     if (slot === null) waitExpired = false;
     // The student drags the widget in this mode, so the widget comes back and the card steps aside.
     // Without a slot the card sits beside the grid or above it, where it is in nobody's way.
@@ -371,7 +420,7 @@ export function claimDashboardLayout(
       setContainerStyle(container, 'display:none');
       detached = true;
       applied = [];
-      return;
+      return false;
     }
     giveWidgetsBack(slot?.wrapper);
     if (slot !== null) claim(slot);
@@ -382,11 +431,12 @@ export function claimDashboardLayout(
     else if (waiting && !unsettled && (slot !== null || grid !== null)) endWait();
     if (waiting) {
       setContainerStyle(container, 'display:none');
-      return;
+      return false;
     }
-    if (!force && sameKey(keyOf(grid, slot), applied)) return;
+    if (!force && sameKey(keyOf(grid, slot), applied)) return false;
     arrange(grid, slot, reveal);
     applied = keyOf(grid, slot);
+    return true;
   }
 
   /**
@@ -424,6 +474,7 @@ export function claimDashboardLayout(
         record.target === body &&
         record.attributeName !== LAYOUT_ATTRIBUTE,
     );
+    const content = doc.getElementById('content');
     if (
       !container.isConnected ||
       records.some((record) => {
@@ -432,12 +483,9 @@ export function claimDashboardLayout(
         // The nodes of the dashboard fixes redraw on their own and never move a Canvas box.
         if (record.target instanceof Element && record.target.closest('[data-wr-own]'))
           return false;
-        if (record.type === 'attributes')
-          return record.target === body || !!doc.getElementById('content')?.contains(record.target);
         return (
-          record.target !== body &&
-          record.target !== doc.documentElement &&
-          !!doc.getElementById('content')?.contains(record.target)
+          (record.type === 'attributes' && record.target === body) ||
+          Boolean(content?.contains(record.target))
         );
       })
     )
@@ -465,9 +513,11 @@ export function claimDashboardLayout(
     observer.disconnect();
     sizeObserver?.disconnect();
     view.removeEventListener('resize', onSize);
-    view.removeEventListener('scroll', stick, true);
+    view.removeEventListener('scroll', onPageScroll, true);
     if (frame !== undefined) view.cancelAnimationFrame(frame);
     frame = undefined;
+    if (stickFrame !== undefined) view.cancelAnimationFrame(stickFrame);
+    stickFrame = undefined;
   }
 
   function keep(force = false): void {
@@ -483,21 +533,26 @@ export function claimDashboardLayout(
     if (!container.isConnected) {
       detached = true;
     }
-    place(force || !container.isConnected, reveal);
-    stick();
+    const grid = findWidgetGrid(doc);
+    const slot = findCourseWorkSlot(doc);
+    const placed = place(force || !container.isConnected, reveal, grid, slot);
+    if (force || placed) stick();
     // The card places itself by the size of the content box and of the grid, so a change in
     // either one, such as a window or zoom change that the grid answers, places it again.
-    for (const element of [
-      findDashboardPanel(doc),
-      doc.getElementById('content'),
-      doc.getElementById('content-wrapper'),
-      findWidgetGrid(doc)?.columns,
-    ]) {
-      if (element) sizeObserver?.observe(element);
+    if (sizeObserver !== null) {
+      for (const element of [
+        findDashboardPanel(doc),
+        doc.getElementById('content'),
+        doc.getElementById('content-wrapper'),
+        grid?.columns,
+        slot?.wrapper.parentElement,
+      ]) {
+        if (element) sizeObserver.observe(element);
+      }
     }
   }
 
-  view.addEventListener('scroll', stick, { passive: true, capture: true });
+  view.addEventListener('scroll', onPageScroll, { passive: true, capture: true });
   body.setAttribute(LAYOUT_ATTRIBUTE, '');
   if (options.waitForGrid === true) startWait();
   observer.observe(doc.documentElement, {

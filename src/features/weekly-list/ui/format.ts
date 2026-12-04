@@ -8,6 +8,9 @@ import type { Span } from '../model/types';
 
 const LOCALE = 'en-US';
 const formatters = new Map<string, Intl.DateTimeFormat>();
+const numberFormatters = new Map<string, Intl.NumberFormat>();
+const MONTH_DAY = { month: 'short', day: 'numeric' } as const;
+const MONTH_DAY_LONG = { month: 'long', day: 'numeric' } as const;
 
 function formatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const key = JSON.stringify(options);
@@ -18,6 +21,9 @@ function formatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   }
   return cached;
 }
+
+const MONTH_DAY_UTC = formatter({ ...MONTH_DAY, timeZone: 'UTC' });
+const WEEKDAY_UTC = formatter({ weekday: 'long', timeZone: 'UTC' });
 
 /** A plain date as a `Date` at UTC midnight, to format with `timeZone: 'UTC'`. */
 function plainDateToUtc(date: string): Date {
@@ -31,20 +37,17 @@ function formatPlain(date: string, options: Intl.DateTimeFormatOptions): string 
 
 /** "Oct 28" */
 export function formatMonthDay(date: string): string {
-  return formatPlain(date, { month: 'short', day: 'numeric' });
+  return MONTH_DAY_UTC.format(plainDateToUtc(date));
 }
 
 /** "Wednesday" */
 export function formatWeekday(date: string): string {
-  return formatPlain(date, { weekday: 'long' });
+  return WEEKDAY_UTC.format(plainDateToUtc(date));
 }
 
 function sameMonth(a: string, b: string): boolean {
   return a.slice(0, 7) === b.slice(0, 7);
 }
-
-const MONTH_DAY = { month: 'short', day: 'numeric' } as const;
-const MONTH_DAY_LONG = { month: 'long', day: 'numeric' } as const;
 
 /** The text of a span, short for the header or long for a screen reader. */
 function spanRangeText(span: Span, start: string, end: string, long: boolean): string {
@@ -114,8 +117,16 @@ export function formatClock(hours: number, minutes: number, hourCycle: 'h12' | '
 
 /** The time of `instant` in `timeZone`, such as "3:05 pm". */
 export function formatTime(instant: string, timeZone: string, hourCycle: 'h12' | 'h23'): string {
-  const [hours = 0, minutes = 0] = zonedTime(instant, timeZone).split(':').map(Number);
-  return formatClock(hours, minutes, hourCycle);
+  const zdt = Temporal.Instant.from(instant).toZonedDateTimeISO(timeZone);
+  return formatClock(zdt.hour, zdt.minute, hourCycle);
+}
+
+function zonedDateTime(zdt: Temporal.ZonedDateTime, hourCycle: 'h12' | 'h23'): string {
+  return t(
+    'dateTime',
+    MONTH_DAY_UTC.format(new Date(Date.UTC(zdt.year, zdt.month - 1, zdt.day))),
+    formatClock(zdt.hour, zdt.minute, hourCycle),
+  );
 }
 
 /** "Oct 19, 11:59 pm" */
@@ -124,11 +135,7 @@ export function formatDateTime(
   timeZone: string,
   hourCycle: 'h12' | 'h23',
 ): string {
-  return t(
-    'dateTime',
-    formatMonthDay(zonedDate(instant, timeZone)),
-    formatTime(instant, timeZone, hourCycle),
-  );
+  return zonedDateTime(Temporal.Instant.from(instant).toZonedDateTimeISO(timeZone), hourCycle);
 }
 
 /** The time, with the date in front when the instant is not on `today`. */
@@ -138,9 +145,10 @@ export function formatTimeOrDateTime(
   timeZone: string,
   hourCycle: 'h12' | 'h23',
 ): string {
-  return zonedDate(instant, timeZone) === today
-    ? formatTime(instant, timeZone, hourCycle)
-    : formatDateTime(instant, timeZone, hourCycle);
+  const zdt = Temporal.Instant.from(instant).toZonedDateTimeISO(timeZone);
+  return zdt.toPlainDate().toString() === today
+    ? formatClock(zdt.hour, zdt.minute, hourCycle)
+    : zonedDateTime(zdt, hourCycle);
 }
 
 function zoneName(timeZone: string, instant: string, style: 'shortGeneric' | 'short'): string {
@@ -168,11 +176,20 @@ export function hostOf(origin: string): string {
   }
 }
 
+function numberFormatter(locale: string): Intl.NumberFormat {
+  let cached = numberFormatters.get(locale);
+  if (!cached) {
+    try {
+      cached = new Intl.NumberFormat(locale);
+    } catch {
+      cached = numberFormatter('en');
+    }
+    numberFormatters.set(locale, cached);
+  }
+  return cached;
+}
+
 /** A number in the Canvas language. A tag that `Intl` rejects, such as `en_US`, falls back to English. */
 export function formatNumber(value: number, locale: string): string {
-  try {
-    return new Intl.NumberFormat(locale).format(value);
-  } catch {
-    return new Intl.NumberFormat('en').format(value);
-  }
+  return numberFormatter(locale).format(value);
 }

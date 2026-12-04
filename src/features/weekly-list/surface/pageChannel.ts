@@ -243,8 +243,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
 
   const stopListening = deps.listen((message) => {
     if (!isPageChangedMessage(message)) return;
-    pending = undefined;
+    if (message.scope !== 'data') pending = undefined;
     for (const listener of [...changeListeners]) listener();
+    if (message.scope === 'data') return;
     // A change can be of the address or the settings, which the page flow follows.
     refresh().catch(() => undefined);
   });

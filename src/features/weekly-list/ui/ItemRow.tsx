@@ -101,8 +101,8 @@ interface PreviewButton {
   control: PreviewControl;
   ref: PaneRef;
   open: boolean;
-  /** The due text and the points of the item, which the header of the pane shows under the title. */
-  details: string | undefined;
+  // Computed lazily on click so row renders skip date and number formatting.
+  details(): string | undefined;
 }
 
 /**
@@ -117,17 +117,19 @@ function previewOf(
   const { courseId, assignmentId } = item;
   if (control === null || !isCanvasId(courseId) || !isCanvasId(assignmentId)) return null;
   const ref = { courseId, assignmentId };
-  const parts = [
-    item.due === null
-      ? null
-      : t('previewDue', formatDateTime(item.due, view.timeZone, view.hourCycle)),
-    item.points === null ? null : t('itemPoints', formatNumber(item.points, view.locale)),
-  ].filter((part) => part !== null);
   return {
     control,
     ref,
     open: samePane(control.shown, ref),
-    details: parts.length === 0 ? undefined : parts.join(' | '),
+    details: () => {
+      const parts = [
+        item.due === null
+          ? null
+          : t('previewDue', formatDateTime(item.due, view.timeZone, view.hourCycle)),
+        item.points === null ? null : t('itemPoints', formatNumber(item.points, view.locale)),
+      ].filter((part) => part !== null);
+      return parts.length === 0 ? undefined : parts.join(' | ');
+    },
   };
 }
 
@@ -363,10 +365,11 @@ function ItemActions({
             // A script of the page can click a button of the open shadow root, but only the
             // student opens the pane.
             if (!event.isTrusted) return;
+            const details = preview.details();
             preview.control.request({
               ...preview.ref,
               title: item.title,
-              ...(preview.details === undefined ? {} : { details: preview.details }),
+              ...(details === undefined ? {} : { details }),
             });
           }}
         >

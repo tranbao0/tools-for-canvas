@@ -52,21 +52,22 @@ export function pull(root: HTMLElement, selector?: string, frame = false): () =>
     const dir = Math.sign(event.deltaY);
     if (!list || !root.contains(list) || !dir || event.ctrlKey || event.shiftKey) return;
     if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-    // The list, then what scrolls around it, then the page take the wheel. A list with nothing to
-    // scroll leaves the page its turn, and a list with rows to scroll keeps the page still.
-    const own = scrolls(list);
-    if (own && canMove(list, dir)) return;
+    // Check scroll geometry before getComputedStyle so non-scrolling elements skip style reads.
+    const canScroll = (el: Element): boolean => canMove(el, dir) && scrolls(el);
+    if (canScroll(list)) return;
     for (let up = list.parentElement; up; up = up.parentElement) {
-      if (scrolls(up) && canMove(up, dir)) return;
+      if (canScroll(up)) return;
     }
-    const long = own && list.scrollHeight > list.clientHeight;
+    const overflows = list.scrollHeight > list.clientHeight;
+    const own = overflows ? scrolls(list) : undefined;
+    const long = own === true;
     const page = list.ownerDocument.scrollingElement as HTMLElement | null;
     if (!frame && !long && page && canMove(page, dir)) return;
     if (long || frame) event.preventDefault();
     let held = lists.get(list);
     if (!held) {
       // A list with nothing to scroll must not grow a scroll bar for the moved rows.
-      const holder = own ? list : page;
+      const holder = (own ?? scrolls(list)) ? list : page;
       const guard = holder && holder.scrollHeight <= holder.clientHeight ? holder : undefined;
       held = { offset: 0, guard, overflow: guard?.style.overflowY ?? '' };
       lists.set(list, held);
@@ -76,12 +77,15 @@ export function pull(root: HTMLElement, selector?: string, frame = false): () =>
     clearTimeout(state.timer);
     // A wheel that counts lines stands for 33 px a line.
     const step = event.deltaY * (event.deltaMode ? 33 : 1);
-    state.offset = Math.max(
+    const next = Math.max(
       -LIMIT,
       Math.min(LIMIT, state.offset - step * GAIN * (1 - Math.abs(state.offset) / LIMIT)),
     );
-    list.classList.add('wr-pulling');
-    list.style.setProperty('--wr-pull', `${state.offset}px`);
+    if (!list.classList.contains('wr-pulling')) list.classList.add('wr-pulling');
+    if (state.offset === 0 || Math.abs(next - state.offset) >= 0.05) {
+      state.offset = next;
+      list.style.setProperty('--wr-pull', `${next}px`);
+    }
     state.timer = setTimeout(() => {
       list.classList.remove('wr-pulling');
       list.style.removeProperty('--wr-pull');

@@ -24,11 +24,10 @@ export function createScrollKeeper(container: HTMLElement): ScrollKeeper {
   let root: ShadowRoot | null = null;
   /** Records the position of a region, unless it is not displayed. */
   const record = (target: HTMLElement): void => {
-    // The offsets of a list that is not displayed reset, and the events of that reset must not
-    // replace the positions that come back.
-    if (target.getClientRects().length === 0) return;
     const part = scrollPartOf(target);
-    if (part !== null && !target.hidden) positions.set(part, target.scrollTop);
+    // The offsets of a hidden or undisplayed list reset, and must not replace saved positions.
+    if (part === null || target.hidden || target.getClientRects().length === 0) return;
+    positions.set(part, target.scrollTop);
   };
   const onScroll = (event: Event): void => record(event.target as HTMLElement);
   return {
@@ -37,7 +36,7 @@ export function createScrollKeeper(container: HTMLElement): ScrollKeeper {
       if (next === null || next === root) return;
       root?.removeEventListener('scroll', onScroll, true);
       root = next;
-      root.addEventListener('scroll', onScroll, true);
+      root.addEventListener('scroll', onScroll, { capture: true, passive: true });
     },
     capture() {
       const regions = root?.querySelectorAll<HTMLElement>(SCROLL_PARTS);

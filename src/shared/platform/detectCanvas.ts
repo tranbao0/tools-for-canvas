@@ -19,8 +19,12 @@ export function isCanvasDocument(doc: Document = document): boolean {
   if (app !== null && app.classList.contains('ic-app')) return true;
 
   const scripts = doc.querySelectorAll('script:not([src])');
-  for (const script of Array.from(scripts)) {
+  const jsType = /^(?:$|text\/javascript|application\/javascript|module)$/i;
+  for (let i = 0; i < scripts.length; i += 1) {
+    const script = scripts[i] as HTMLScriptElement;
+    if (!jsType.test((script.type || '').trim())) continue;
     const text = script.textContent ?? '';
+    if (!text.includes('ENV') || !text.includes('INST')) continue;
     if (/(?:^|[\s;])ENV\s*=/.test(text) && /(?:^|[\s;])INST\s*=/.test(text)) return true;
   }
   return false;
