@@ -1156,6 +1156,55 @@ test.describe('announcements: one steady list', () => {
       .toBe(true);
   });
 
+  test('align the course filter after a viewport media-query change and a native filter update', async ({
+    context,
+    page,
+  }) => {
+    await open(context, page, { width: 1280 });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const own = page.locator('[data-wr-filter] select');
+    const read = page.locator('#ann-read');
+    await expect(own).toBeVisible();
+
+    await page.addStyleTag({
+      content:
+        '@media (max-width: 1220px) { .fx-field label{margin-bottom:9px} .fx-field input{margin-bottom:11px} }',
+    });
+    const positions = () =>
+      page.evaluate(() => ({
+        own: document.querySelector('[data-wr-filter] select')!.getBoundingClientRect().top,
+        read: document.querySelector('#ann-read')!.getBoundingClientRect().top,
+        sheets: document.styleSheets.length,
+        margin: getComputedStyle(document.querySelector('label[for=ann-read]')!).marginBottom,
+      }));
+
+    await read.evaluate((el) => el.setAttribute('value', 'All'));
+    await expect(page.locator(`${LIST} .wr-a-read[data-read="true"]`).first()).toBeVisible();
+    await expect
+      .poll(async () => {
+        const { own: ownTop, read: readTop } = await positions();
+        return Math.abs(ownTop - readTop);
+      })
+      .toBeLessThanOrEqual(1);
+    const wide = await positions();
+
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await read.evaluate((el) => el.setAttribute('value', 'Unread'));
+    await expect(page.locator(`${LIST} .wr-a-read[data-read="true"]`)).toHaveCount(0);
+    const narrow = await positions();
+    expect(narrow.margin).toBe('9px');
+    expect(narrow.sheets).toBe(wide.sheets);
+    await expect
+      .poll(
+        async () => {
+          const { own: ownTop, read: readTop } = await positions();
+          return Math.abs(ownTop - readTop);
+        },
+        { timeout: 2500 },
+      )
+      .toBeLessThanOrEqual(1);
+  });
+
   test('search the title and the message for every word, and mark the match', async ({
     context,
     page,

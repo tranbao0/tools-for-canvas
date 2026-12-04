@@ -192,12 +192,12 @@ interface MarkNoteSeenMessage {
   note: SeenNote;
 }
 
-/**
- * Background to the in-page script, with `tabs.sendMessage`: the data, the settings, the notes or
- * the saved address changed, so the script asks again. It replaces the storage change events
- * that content scripts cannot get. `scope: 'data'` means only cached data or seen notes changed,
- * so scripts that only read settings, tools or the saved address can skip `weekrow:page-context`.
- */
+/*
+Background to the in-page script, with `tabs.sendMessage`: the data, the settings, the notes or
+the saved address changed, so the script asks again. It replaces the storage change events
+that content scripts cannot get. `scope: 'data'` means only cached data or seen notes changed,
+so scripts that only read settings, tools or the saved address can skip `weekrow:page-context`.
+*/
 export interface PageChangedMessage {
   type: 'weekrow:changed';
   scope?: 'data';

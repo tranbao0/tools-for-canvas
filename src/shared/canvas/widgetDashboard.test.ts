@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   findAnnouncementsWidgets,
   findCourseWorkSlot,
@@ -95,6 +95,31 @@ describe('isDarkWidget', () => {
     expect(isDarkWidget(widget)).toBe(true);
     widget.parentElement!.style.backgroundColor = 'rgb(250, 250, 250)';
     expect(isDarkWidget(widget)).toBe(false);
+  });
+
+  it('recomputes when viewport dimensions change', () => {
+    const widget = document.querySelector<HTMLElement>(
+      '[data-testid="widget-course-work-combined-widget"]',
+    )!;
+    const originalWidth = window.innerWidth;
+    let color = 'rgb(255, 255, 255)';
+    const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation(
+      () =>
+        ({
+          backgroundColor: color,
+        }) as CSSStyleDeclaration,
+    );
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+      expect(isDarkWidget(widget)).toBe(false);
+
+      color = 'rgb(20, 20, 20)';
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+      expect(isDarkWidget(widget)).toBe(true);
+    } finally {
+      styleSpy.mockRestore();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
   });
 });
 

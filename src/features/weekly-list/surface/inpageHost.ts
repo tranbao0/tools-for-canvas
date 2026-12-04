@@ -4,6 +4,7 @@
  */
 import type { DataMessage } from '../data/protocol';
 import { logFailure } from '../../../shared/platform/log';
+import { sharePageContext } from '../../../shared/platform/pageContext';
 import {
   browserTimers,
   documentVisibility,
@@ -24,8 +25,6 @@ export interface ScriptContext {
   notifyInvalidated(): void;
 }
 
-const PAGE_CONTEXT_FLIGHT = Symbol.for('weekrow:page-context');
-
 /**
  * Sends a message from a content script. In an orphaned content script, every extension call
  * throws, so it ends the context instead and rejects.
@@ -39,14 +38,8 @@ export function sendFromContentScript(
     return Promise.reject(new Error('The extension context is no longer valid'));
   }
   try {
-    // Scripts in the same isolated-world turn share one page-context read without reusing stale flights.
     if (send === sendToBackground && message.type === 'weekrow:page-context') {
-      const scope = globalThis as unknown as Record<symbol, Promise<unknown> | undefined>;
-      return (scope[PAGE_CONTEXT_FLIGHT] ??=
-        (void Promise.resolve().then(() => {
-          scope[PAGE_CONTEXT_FLIGHT] = undefined;
-        }),
-        send(message)));
+      return sharePageContext(() => send(message));
     }
     return send(message);
   } catch (error) {

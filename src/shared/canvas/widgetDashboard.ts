@@ -319,8 +319,9 @@ const darkWidgetCache = new WeakMap<HTMLElement, { key: string; dark: boolean }>
 
 function darkThemeKey(widget: HTMLElement): string {
   const doc = widget.ownerDocument;
-  const prefersDark = doc.defaultView?.matchMedia?.('(prefers-color-scheme: dark)').matches ? 1 : 0;
-  let key = `${doc.styleSheets.length}:${prefersDark}`;
+  const view = doc.defaultView;
+  const prefersDark = view?.matchMedia?.('(prefers-color-scheme: dark)').matches ? 1 : 0;
+  let key = `${doc.styleSheets.length}:${prefersDark}:${view?.innerWidth ?? 0}x${view?.innerHeight ?? 0}`;
   for (let node: Element | null = widget; node !== null; node = node.parentElement) {
     key += '|';
     for (const attr of node.attributes) {

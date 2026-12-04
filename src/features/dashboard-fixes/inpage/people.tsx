@@ -437,9 +437,10 @@ export function peopleFix(): Fix {
   function matchBodyType(view: View, dark: boolean): void {
     const doc = view.host.ownerDocument;
     const win = doc.defaultView;
+    if (!win) return;
     const block = view.widget.filterBlock;
-    const key = `${doc.styleSheets.length}|${dark ? 1 : 0}|${block.className}|${block.getAttribute('style') ?? ''}|${doc.body?.className ?? ''}|${doc.documentElement.className}`;
-    if (!win || (view.fontBlock === block && view.fontKey === key)) return;
+    const key = `${doc.styleSheets.length}|${dark ? 1 : 0}|${win.innerWidth}x${win.innerHeight}|${block.className}|${block.getAttribute('style') ?? ''}|${doc.body?.className ?? ''}|${doc.documentElement.className}`;
+    if (view.fontBlock === block && view.fontKey === key) return;
     view.fontBlock = block;
     view.fontKey = key;
     const font = win.getComputedStyle(block).fontFamily;

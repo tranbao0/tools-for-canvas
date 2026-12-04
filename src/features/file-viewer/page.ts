@@ -38,6 +38,7 @@ import {
   type Tabs,
 } from './model';
 import { normalizeWidth } from './width';
+import { sharePageContext } from '../../shared/platform/pageContext';
 import type { ToolsSettings } from '../../shared/settings/tools';
 import { detectPageTheme, watchPageTheme } from '../../shared/ui/pageTheme';
 import { inpageTheme, type ThemeChoice } from '../../shared/ui/theme';
@@ -81,9 +82,9 @@ export async function startViewer(): Promise<void> {
   const active = () => live && !lifetime.signal.aborted;
   let enabled = false;
   const readContext = () =>
-    browser.runtime.sendMessage({ type: 'weekrow:page-context' }) as Promise<
-      { tools: ToolsSettings; settings?: { theme?: ThemeChoice } } | undefined
-    >;
+    sharePageContext(() =>
+      browser.runtime.sendMessage({ type: 'weekrow:page-context' }),
+    ) as Promise<{ tools: ToolsSettings; settings?: { theme?: ThemeChoice } } | undefined>;
   // `null` when the background did not answer, such as before the first load of the list. The
   // tabs in memory stay as they are then. The token comes with the tabs and goes back with a
   // write, so the background can refuse a write for tabs that it has cleared since.
@@ -406,7 +407,7 @@ export async function startViewer(): Promise<void> {
     dock = undefined;
   };
   const save = async () => {
-    const latest = (await browser.runtime.sendMessage({ type: 'weekrow:page-context' })) as {
+    const latest = (await readContext()) as {
       tools: ToolsSettings;
     };
     if (!active()) return;

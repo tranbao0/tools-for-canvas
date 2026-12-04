@@ -1,8 +1,17 @@
 import { readFileSync } from 'node:fs';
 import type { Page, Worker } from '@playwright/test';
+import { DEFAULT_SETTINGS } from '../../src/features/weekly-list/model/types';
 import { DEFAULT_TOOLS_SETTINGS } from '../../src/shared/settings/tools';
-import { pageQuiet, requestsQuiet, watchPaneIdentityChecks } from './support/settle';
-import { test, expect, serveScenario, saveTools } from './support/weekrow';
+import { pageQuiet, requestsQuiet, stableValue, watchPaneIdentityChecks } from './support/settle';
+import {
+  addCsrfCookie,
+  expect,
+  openCanvasPage,
+  saveSettings,
+  saveTools,
+  serveScenario,
+  test,
+} from './support/weekrow';
 import { expectStartupDecision } from './support/file-pane';
 import { saveAddress } from './support/scenario-api';
 import {
@@ -887,3 +896,48 @@ test('a failed hello keeps typed work and offers a student link', async ({
   await page.reload();
   await expect(page.locator('#tools-file-viewer')).toHaveCount(0);
 });
+
+for (const fileViewer of [false, true]) {
+  test(`send one page-context request on a settings change when file viewer is ${fileViewer ? 'on' : 'off'}`, async ({
+    background,
+    context,
+    page,
+  }) => {
+    const { canvas } = await serveScenario(context, [{ path: '/', page: 'dashboard-widgets' }]);
+    await addCsrfCookie(context, canvas.origin);
+    await saveTools(background, { ...DEFAULT_TOOLS_SETTINGS, fileViewer });
+    await openCanvasPage(page, canvas.origin, '/?fixture_course_work=second');
+    await expect(page.locator('[data-wr-filter] select')).toBeVisible();
+    await background.evaluate((origin) => {
+      const scope = globalThis as unknown as {
+        pageContextReads: number;
+        chrome: {
+          runtime: {
+            onMessage: {
+              addListener(
+                fn: (message: { type?: unknown }, sender: { url?: string }) => void,
+              ): void;
+            };
+          };
+        };
+      };
+      scope.pageContextReads = 0;
+      scope.chrome.runtime.onMessage.addListener((message, sender) => {
+        if (message?.type === 'weekrow:page-context' && sender.url?.startsWith(origin)) {
+          scope.pageContextReads += 1;
+        }
+      });
+    }, canvas.origin);
+    const count = () =>
+      background.evaluate(
+        () => (globalThis as unknown as { pageContextReads: number }).pageContextReads,
+      );
+    await saveSettings(background, { ...DEFAULT_SETTINGS, theme: 'dark' });
+    await expect.poll(count).toBeGreaterThan(0);
+    await expect(page.locator('#weekrow-inpage > [data-theme]')).toHaveAttribute(
+      'data-theme',
+      'dark',
+    );
+    expect(await stableValue(page, count, background)).toBe(1);
+  });
+}
