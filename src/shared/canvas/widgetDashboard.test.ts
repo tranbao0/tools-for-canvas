@@ -97,11 +97,10 @@ describe('isDarkWidget', () => {
     expect(isDarkWidget(widget)).toBe(false);
   });
 
-  it('recomputes when viewport dimensions change', () => {
+  it('reads computed background color changes when attributes and viewport stay unchanged', () => {
     const widget = document.querySelector<HTMLElement>(
       '[data-testid="widget-course-work-combined-widget"]',
     )!;
-    const originalWidth = window.innerWidth;
     let color = 'rgb(255, 255, 255)';
     const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation(
       () =>
@@ -110,15 +109,18 @@ describe('isDarkWidget', () => {
         }) as CSSStyleDeclaration,
     );
     try {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+      const sheetsBefore = document.styleSheets.length;
+      const widthBefore = window.innerWidth;
+      const heightBefore = window.innerHeight;
       expect(isDarkWidget(widget)).toBe(false);
 
       color = 'rgb(20, 20, 20)';
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+      expect(document.styleSheets.length).toBe(sheetsBefore);
+      expect(window.innerWidth).toBe(widthBefore);
+      expect(window.innerHeight).toBe(heightBefore);
       expect(isDarkWidget(widget)).toBe(true);
     } finally {
       styleSpy.mockRestore();
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     }
   });
 });

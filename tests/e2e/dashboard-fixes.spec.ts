@@ -1205,6 +1205,50 @@ test.describe('announcements: one steady list', () => {
       .toBeLessThanOrEqual(1);
   });
 
+  test('align the course filter after inserting a rule into an existing stylesheet', async ({
+    context,
+    page,
+  }) => {
+    await open(context, page, { width: 1280 });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const own = page.locator('[data-wr-filter] select');
+    const read = page.locator('#ann-read');
+    await expect(own).toBeVisible();
+
+    const sheet = await page.addStyleTag({ content: '/* runtime sheet */' });
+    const positions = () =>
+      page.evaluate(() => ({
+        own: document.querySelector('[data-wr-filter] select')!.getBoundingClientRect().top,
+        read: document.querySelector('#ann-read')!.getBoundingClientRect().top,
+        sheets: document.styleSheets.length,
+        margin: getComputedStyle(document.querySelector('label[for=ann-read]')!).marginBottom,
+      }));
+
+    await read.evaluate((el) => el.setAttribute('value', 'All'));
+    await expect(page.locator(`${LIST} .wr-a-read[data-read="true"]`).first()).toBeVisible();
+    await expect
+      .poll(async () => {
+        const { own: ownTop, read: readTop } = await positions();
+        return Math.abs(ownTop - readTop);
+      })
+      .toBeLessThanOrEqual(1);
+    const before = await positions();
+
+    await sheet.evaluate((style: HTMLStyleElement) =>
+      style.sheet!.insertRule(
+        '.fx-field label { margin-bottom: 9px; }',
+        style.sheet!.cssRules.length,
+      ),
+    );
+    await read.evaluate((el) => el.setAttribute('value', 'Unread'));
+    await expect(page.locator(`${LIST} .wr-a-read[data-read="true"]`)).toHaveCount(0);
+    await pageQuiet(page, 5, 500);
+    const after = await positions();
+    expect(after.sheets).toBe(before.sheets);
+    expect(after.margin).toBe('9px');
+    expect(Math.abs(after.own - after.read)).toBeLessThanOrEqual(1);
+  });
+
   test('search the title and the message for every word, and mark the match', async ({
     context,
     page,

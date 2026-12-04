@@ -126,13 +126,9 @@ interface View {
    * hold (`over` is false), then leaves once Canvas has taken the mark.
    */
   leaving: Map<string, { over: boolean; timer: ReturnType<typeof setTimeout> | null }>;
-  // Keys for skipping unchanged Preact renders, filter renders, and style reads on unrelated DOM churn.
+  // Keys for skipping unchanged Preact and filter renders on unrelated DOM churn.
   paintedKey: string;
   filterKey: string;
-  nativeKey: string;
-  nativeInput: Element | null;
-  fontKey: string;
-  fontBlock: Element | null;
 }
 
 type Mode = 'list' | 'search' | 'range';
@@ -899,26 +895,16 @@ export function announcementsFix(): Fix {
       leaving: new Map(),
       paintedKey: '',
       filterKey: '',
-      nativeKey: '',
-      nativeInput: null,
-      fontKey: '',
-      fontBlock: null,
     };
     views.set(widget.widget, made);
     return made;
   }
 
   /** The shadow host inherits the Canvas font. */
-  function matchBodyType(view: View, dark: boolean): void {
-    const doc = view.host.ownerDocument;
-    const win = doc.defaultView;
+  function matchBodyType(view: View): void {
+    const win = view.host.ownerDocument.defaultView;
     if (!win) return;
-    const block = view.widget.filterBlock;
-    const key = `${doc.styleSheets.length}|${dark ? 1 : 0}|${win.innerWidth}x${win.innerHeight}|${block.className}|${block.getAttribute('style') ?? ''}|${doc.body?.className ?? ''}|${doc.documentElement.className}`;
-    if (view.fontBlock === block && view.fontKey === key) return;
-    view.fontBlock = block;
-    view.fontKey = key;
-    const font = win.getComputedStyle(block).fontFamily;
+    const font = win.getComputedStyle(view.widget.filterBlock).fontFamily;
     if (view.host.style.fontFamily !== font) view.host.style.fontFamily = font;
   }
 
@@ -1009,20 +995,12 @@ export function announcementsFix(): Fix {
    * the read filter: its box, its type and its colors, in any theme. The widget's own select is
    * the reference, so a change of the package follows.
    */
-  function matchNative(
-    field: HTMLElement,
-    widget: AnnouncementsWidget,
-    viewState: View,
-    dark: boolean,
-  ): void {
+  function matchNative(field: HTMLElement, widget: AnnouncementsWidget): void {
     const input = widget.filterBlock.querySelector('input');
     const label = widget.filterBlock.querySelector('label');
     const select = field.querySelector('select');
-    const doc = field.ownerDocument;
-    const view = doc.defaultView;
+    const view = field.ownerDocument.defaultView;
     if (input === null || select === null || view === null) return;
-    const key = `${doc.styleSheets.length}|${dark ? 1 : 0}|${view.innerWidth}x${view.innerHeight}|${input.className}|${input.getAttribute('style') ?? ''}|${label?.className ?? ''}|${label?.getAttribute('style') ?? ''}|${widget.filterBlock.className}|${widget.filterBlock.getAttribute('style') ?? ''}`;
-    if (viewState.nativeInput === input && viewState.nativeKey === key) return;
     const native = view.getComputedStyle(input);
     for (const name of [
       'height',
@@ -1086,17 +1064,10 @@ export function announcementsFix(): Fix {
     if (wrapper !== null && width > 0) {
       const minWidth = `${width}px`;
       if (wrapper.style.minWidth !== minWidth) wrapper.style.minWidth = minWidth;
-      viewState.nativeInput = input;
-      viewState.nativeKey = key;
     }
   }
 
-  function drawFilter(
-    context: FixContext,
-    view: View,
-    courses: DashboardCourse[],
-    dark: boolean,
-  ): void {
+  function drawFilter(context: FixContext, view: View, courses: DashboardCourse[]): void {
     const { widget } = view;
     const field = bayOf(widget, 'filter', () => context.doc.createElement('div'));
     if (field.previousElementSibling !== widget.filterBlock) widget.filterBlock.after(field);
@@ -1104,7 +1075,6 @@ export function announcementsFix(): Fix {
     const filterKey = `${widgetId}|${view.courseId}|${courses.map((c) => `${c.id}:${c.name}`).join(',')}`;
     if (view.filterKey !== filterKey || field.childElementCount === 0) {
       view.filterKey = filterKey;
-      view.nativeInput = null;
       render(
         <CourseFilter
           id={`wr-course-filter-${widgetId}`}
@@ -1120,7 +1090,7 @@ export function announcementsFix(): Fix {
         field,
       );
     }
-    matchNative(field, widget, view, dark);
+    matchNative(field, widget);
   }
 
   /** Gives a widget back to Canvas: its list and pager show again. */
@@ -1168,9 +1138,9 @@ export function announcementsFix(): Fix {
         widget.widget.toggleAttribute('data-wr-filtered', true);
         // The hosts take the theme of the widget, which their shadow roots cannot see.
         const dark = isDarkWidget(widget.widget);
-        if (context.data !== null) drawFilter(context, view, context.data.courses, dark);
+        if (context.data !== null) drawFilter(context, view, context.data.courses);
         if (view.host.parentElement !== widget.bar) widget.bar.append(view.host);
-        matchBodyType(view, dark);
+        matchBodyType(view);
         widget.widget.toggleAttribute('data-wr-dark', dark);
         widget.widget
           .querySelectorAll(MINE)

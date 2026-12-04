@@ -315,41 +315,20 @@ export function findGradeWidgets(doc: Document): GradeCards[] {
 }
 
 const COLOR_NUMBER = /\d+(?:\.\d+)?/g;
-const darkWidgetCache = new WeakMap<HTMLElement, { key: string; dark: boolean }>();
-
-function darkThemeKey(widget: HTMLElement): string {
-  const doc = widget.ownerDocument;
-  const view = doc.defaultView;
-  const prefersDark = view?.matchMedia?.('(prefers-color-scheme: dark)').matches ? 1 : 0;
-  let key = `${doc.styleSheets.length}:${prefersDark}:${view?.innerWidth ?? 0}x${view?.innerHeight ?? 0}`;
-  for (let node: Element | null = widget; node !== null; node = node.parentElement) {
-    key += '|';
-    for (const attr of node.attributes) {
-      if (!attr.name.startsWith('data-wr-')) key += `${attr.name}=${attr.value};`;
-    }
-  }
-  return key;
-}
 
 /** Whether the widget is a dark one: the package paints its own dark theme on the card. */
 export function isDarkWidget(widget: HTMLElement): boolean {
-  const key = darkThemeKey(widget);
-  const cached = darkWidgetCache.get(widget);
-  if (cached !== undefined && cached.key === key) return cached.dark;
   const view = widget.ownerDocument.defaultView;
-  let dark = false;
   for (let node: Element | null = widget; node !== null; node = node.parentElement) {
     // A transparent layer shows the one below it.
     const [r, g, b, alpha] = (
       view?.getComputedStyle(node).backgroundColor.match(COLOR_NUMBER) ?? []
     ).map(Number);
     if (r !== undefined && g !== undefined && b !== undefined && alpha !== 0) {
-      dark = 0.299 * r + 0.587 * g + 0.114 * b < 128;
-      break;
+      return 0.299 * r + 0.587 * g + 0.114 * b < 128;
     }
   }
-  darkWidgetCache.set(widget, { key, dark });
-  return dark;
+  return false;
 }
 
 export interface PagedWidget {
